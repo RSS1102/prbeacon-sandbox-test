@@ -1,0 +1,8 @@
+name: Start sandbox OIDC check
+on: workflow_dispatch
+permissions: {}
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo 'Start the negative OIDC verification.'
