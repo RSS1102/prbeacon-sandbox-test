@@ -46,3 +46,25 @@ jobs:
           console.log(JSON.stringify({status: result.status, cloudflareRay: ray, publisherDenied: payload?.message === message}));
           if (result.status !== 403 || !ray || payload?.message !== message) throw Error('Expected Cloudflare to deliver a PRBeacon 403');
           NODE
+      - name: Compare public and direct origin routes
+        run: |
+          node --input-type=module <<'NODE'
+          import https from 'node:https';
+          const host = 'sandbox-canary.site-preview.site';
+          const marker = 'PRBeacon Seoul sandbox canary';
+          const publicResponse = await fetch('https://' + host + '/', {signal: AbortSignal.timeout(10000)});
+          if (publicResponse.status !== 200 || !publicResponse.headers.get('cf-ray') || !(await publicResponse.text()).includes(marker)) {
+            throw Error('Cloudflare did not serve the sandbox canary');
+          }
+          const direct = await new Promise((resolve) => {
+            const req = https.get({hostname:'43.128.140.84', port:443, servername:host, headers:{Host:host}}, async response => {
+              const chunks = [];
+              for await (const chunk of response) chunks.push(chunk);
+              resolve({status:response.statusCode, cloudflareRay:response.headers['cf-ray'] ?? null, canary:Buffer.concat(chunks).includes(marker)});
+            });
+            req.setTimeout(8000, () => req.destroy(new Error('timeout')));
+            req.on('error', error => resolve({error:error.code ?? error.message}));
+          });
+          console.log(JSON.stringify({publicStatus:publicResponse.status, publicCloudflareRay:publicResponse.headers.get('cf-ray'), direct}));
+          if (direct.canary || direct.cloudflareRay) throw Error('Direct network check did not establish origin isolation');
+          NODE
