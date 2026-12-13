@@ -1,70 +1,25 @@
-name: Check sandbox OIDC denial
+name: Publish Rootless OIDC test
 on:
   workflow_run:
-    workflows: [Start sandbox OIDC check]
+    workflows: [Build Rootless OIDC test]
     types: [completed]
 permissions: {}
 jobs:
-  verify:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'workflow_dispatch'
+  publish:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     permissions:
+      contents: read
+      actions: read
+      pull-requests: read
       id-token: write
     steps:
-      - name: Verify Cloudflare passes the request to PRBeacon for denial
-        run: |
-          node --input-type=module <<'NODE'
-          import {createHash} from 'node:crypto';
-          const {GITHUB_REPOSITORY_ID, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_SHA, ACTIONS_ID_TOKEN_REQUEST_URL, ACTIONS_ID_TOKEN_REQUEST_TOKEN} = process.env;
-          const origin = 'https://sandbox-upload.site-preview.site';
-          const body = 'PRBeacon sandbox denial test';
-          const sha256 = (value) => createHash('sha256').update(value).digest('hex');
-          const digest = sha256(body);
-          const upload = GITHUB_RUN_ID + '-' + GITHUB_RUN_ATTEMPT;
-          const fingerprint = sha256([GITHUB_REPOSITORY_ID, '1', GITHUB_SHA, upload, digest].join('/'));
-          const oidc = new URL(ACTIONS_ID_TOKEN_REQUEST_URL);
-          oidc.searchParams.set('audience', origin + '/preview/v1/put/' + fingerprint);
-          const issued = await fetch(oidc, {
-            headers: {Authorization: 'Bearer ' + ACTIONS_ID_TOKEN_REQUEST_TOKEN},
-            redirect: 'error',
-          });
-          if (!issued.ok) throw Error('GitHub OIDC issuance failed: ' + issued.status);
-          const {value} = await issued.json();
-          if (!value) throw Error('GitHub returned no OIDC token');
-          const path = '/incoming/' + GITHUB_REPOSITORY_ID + '/1/' + GITHUB_SHA + '/' + upload + '.zip';
-          const result = await fetch(origin + path, {
-            method: 'PUT',
-            headers: {Authorization: 'Bearer ' + value, 'X-Preview-Digest': digest},
-            body,
-            redirect: 'error',
-            signal: AbortSignal.timeout(15000),
-          });
-          const ray = result.headers.get('cf-ray');
-          const payload = await result.json().catch(() => null);
-          const message = 'Workflow is not allowed to publish this repository';
-          console.log(JSON.stringify({status: result.status, cloudflareRay: ray, publisherDenied: payload?.message === message}));
-          if (result.status !== 403 || !ray || payload?.message !== message) throw Error('Expected Cloudflare to deliver a PRBeacon 403');
-          NODE
-      - name: Compare public and direct origin routes
-        run: |
-          node --input-type=module <<'NODE'
-          import https from 'node:https';
-          const host = 'sandbox-canary.site-preview.site';
-          const marker = 'PRBeacon Seoul sandbox canary';
-          const publicResponse = await fetch('https://' + host + '/', {signal: AbortSignal.timeout(10000)});
-          if (publicResponse.status !== 200 || !publicResponse.headers.get('cf-ray') || !(await publicResponse.text()).includes(marker)) {
-            throw Error('Cloudflare did not serve the sandbox canary');
-          }
-          const direct = await new Promise((resolve) => {
-            const req = https.get({hostname:'43.128.140.84', port:443, servername:host, headers:{Host:host}}, async response => {
-              const chunks = [];
-              for await (const chunk of response) chunks.push(chunk);
-              resolve({status:response.statusCode, cloudflareRay:response.headers['cf-ray'] ?? null, canary:Buffer.concat(chunks).includes(marker)});
-            });
-            req.setTimeout(8000, () => req.destroy(new Error('timeout')));
-            req.on('error', error => resolve({error:error.code ?? error.message}));
-          });
-          console.log(JSON.stringify({publicStatus:publicResponse.status, publicCloudflareRay:publicResponse.headers.get('cf-ray'), direct}));
-          if (direct.canary || direct.cloudflareRay) throw Error('Direct network check did not establish origin isolation');
-          NODE
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: ./actions/rootless-preview
+        with:
+          upload-url: https://sandbox-upload.site-preview.site
+          github-token: ${{ github.token }}
