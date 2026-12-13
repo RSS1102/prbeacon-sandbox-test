@@ -15,11 +15,7 @@ jobs:
       pull-requests: read
       id-token: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: ./actions/rootless-preview
+      - uses: vegetables-school/prbeacon-action@666b55a41ddfe1cca9b296194512307f88514db1
         with:
           upload-url: https://sandbox-upload.site-preview.site
           github-token: ${{ github.token }}
