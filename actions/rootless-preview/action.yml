@@ -1,0 +1,19 @@
+name: PRBeacon Rootless smoke upload
+description: Upload the original GitHub artifact through PRBeacon v2
+inputs:
+  upload-url:
+    required: true
+    description: Candidate HTTPS upload origin
+  github-token:
+    required: true
+    description: GitHub token for artifact and pull request lookup
+outputs:
+  url:
+    description: Public preview URL
+  sha:
+    description: Published commit
+  pr:
+    description: Pull request number
+runs:
+  using: node24
+  main: index.js
